@@ -13,8 +13,8 @@ A BOXROOM 1.0 furniture mod that turns the native video-rental rack into a confi
 - Scrapes the full itch.io game-page description into concise back-cover copy; the short feed summary remains the fallback.
 - Chooses a deterministic daily random selection; the refresh button rerolls it immediately.
 - Rerolls show new catalogue covers and summaries first; richer descriptions and screenshots finish in the background without blocking the shelf refresh.
-- Registers twenty-nine game slots plus a centred native "Refresh itch.io Games" case; activating that case updates the same slots and fills all six shelves without accumulating duplicates.
-- Cases open directly in BOXROOM's inspector and return to the stand. They never enter inventory or placement mode.
+- Displays twenty-nine games and a centred native "Refresh itch.io Games" case. Rerolls keep each title's BOXROOM Custom Game ID stable, so a title placed elsewhere through BOXROOM's game search keeps its identity.
+- Interacting with a case on the stand opens BOXROOM's inspector in place.
 - The inspector action opens the selected game's itch.io page.
 - Supports BOXROOM Hot Reload and deploys its approval marker automatically. Use hot reload's save/reload-room option so placed stands are reconstructed from the room save.
 

@@ -35,17 +35,15 @@ public sealed class ItchCatalogEntry
 
 internal sealed class ItchCatalogCache
 {
-    public int Version { get; set; } = 6;
+    public int Version { get; set; } = CurrentVersion;
+    public const int CurrentVersion = 7;
     public string CatalogDate { get; set; } = string.Empty;
     public string FilterSignature { get; set; } = string.Empty;
     public string LastCatalogAttemptUtc { get; set; } = string.Empty;
     public int Reroll { get; set; }
     public List<ItchCatalogEntry> Entries { get; set; } = new();
 
-    // One stable BOXROOM Custom Game App ID per position on the stand. Rerolls
-    // update these slots instead of permanently adding another eighteen games.
-    public List<int> NativeAppIds { get; set; } = new();
-    public int RefreshAppId { get; set; }
+    public Dictionary<string, int> NativeAppIdsByIdentity { get; set; } = new();
 }
 
 // Selects itch.io entries and synchronises them into BOXROOM's own
@@ -84,7 +82,6 @@ public sealed class ItchLibrary
     private readonly SemaphoreSlim nativeSyncLock = new(1, 1);
     private readonly object stateLock = new();
     private readonly object cacheSaveLock = new();
-    private readonly Dictionary<int, string> urlsByAppId = new();
     private List<ItchCatalogEntry> selectedEntries = new();
     private List<SteamGameData> games = new();
     private SteamGameData refreshGame;
@@ -118,7 +115,7 @@ public sealed class ItchLibrary
             cache = new ItchCatalogCache();
         }
 
-        cache.NativeAppIds ??= new List<int>();
+        cache.NativeAppIdsByIdentity ??= new Dictionary<string, int>();
         cache.Entries ??= new List<ItchCatalogEntry>();
         if (string.IsNullOrWhiteSpace(cache.LastCatalogAttemptUtc) && File.Exists(CachePath))
         {
@@ -127,15 +124,6 @@ public sealed class ItchLibrary
         }
         foreach (ItchCatalogEntry entry in cache.Entries.Where(entry => entry != null))
             entry.ScreenshotUrls ??= new List<string>();
-        if (!SteamLibrarySystem.IsCustomAppId(cache.RefreshAppId) &&
-            cache.NativeAppIds.Count > SelectionSize)
-        {
-            int last = cache.NativeAppIds.Count - 1;
-            cache.RefreshAppId = cache.NativeAppIds[last];
-            cache.NativeAppIds.RemoveAt(last);
-            cache.Version = 6;
-            SaveCache();
-        }
         selectedEntries = SelectEntries();
     }
 
@@ -156,7 +144,6 @@ public sealed class ItchLibrary
         {
             games.Clear();
             refreshGame = null;
-            urlsByAppId.Clear();
             IsReady = false;
         }
         OnLibraryReady = null;
@@ -172,46 +159,45 @@ public sealed class ItchLibrary
         lock (stateLock) return refreshGame;
     }
 
-    public bool IsRefreshGame(SteamGameData game)
-    {
-        if (game == null) return false;
-        if (game.AppId == cache.RefreshAppId && SteamLibrarySystem.IsCustomAppId(game.AppId))
-            return true;
-        return string.Equals(game.LaunchArguments, RefreshMarker, StringComparison.Ordinal);
-    }
+    public bool IsRefreshGame(SteamGameData game) => GetNativeIdentity(game) == RefreshMarker;
 
-    public bool IsManagedGame(SteamGameData game) => game != null && IsManagedAppId(game.AppId);
+    public bool IsManagedGame(SteamGameData game) => GetNativeIdentity(game) != null;
 
-    public bool IsManagedAppId(int appId)
-    {
-        lock (stateLock)
-        {
-            if (urlsByAppId.ContainsKey(appId)) return true;
-        }
-        return (cache.NativeAppIds.Contains(appId) || cache.RefreshAppId == appId) &&
-            SteamLibrarySystem.IsCustomAppId(appId);
-    }
+    public bool IsManagedAppId(int appId) => SteamLibrarySystem.IsCustomAppId(appId) &&
+        SteamLibrarySystem.GetConfig() != null && IsManagedGame(SteamLibrarySystem.GetGameSync(appId));
 
     public bool TryGetUrl(SteamGameData game, out string url)
     {
         url = null;
-        if (game == null) return false;
-        lock (stateLock)
-        {
-            if (urlsByAppId.TryGetValue(game.AppId, out url) &&
-                Uri.TryCreate(url, UriKind.Absolute, out _))
-                return true;
-        }
+        string candidate = GetMarkedUrl(game);
+        if (GetGameIdentity(candidate) == null) return false;
+        url = candidate;
+        return true;
+    }
 
-        string arguments = game.LaunchArguments;
-        if (!string.IsNullOrWhiteSpace(arguments) &&
-            arguments.StartsWith(LaunchMarker, StringComparison.Ordinal))
-        {
-            url = arguments.Substring(LaunchMarker.Length);
-            return Uri.TryCreate(url, UriKind.Absolute, out _);
-        }
-        url = null;
-        return false;
+    private static string GetNativeIdentity(SteamGameData game)
+    {
+        if (game == null || !SteamLibrarySystem.IsCustomAppId(game.AppId)) return null;
+        if (game.LaunchArguments == RefreshMarker) return RefreshMarker;
+        return GetGameIdentity(GetMarkedUrl(game));
+    }
+
+    private static string GetMarkedUrl(SteamGameData game) =>
+        game != null && SteamLibrarySystem.IsCustomAppId(game.AppId) &&
+        game.LaunchArguments?.StartsWith(LaunchMarker, StringComparison.Ordinal) == true
+            ? game.LaunchArguments.Substring(LaunchMarker.Length)
+            : null;
+
+    private static string GetGameIdentity(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
+            !uri.Host.EndsWith(".itch.io", StringComparison.OrdinalIgnoreCase) ||
+            !uri.IsDefaultPort || uri.UserInfo.Length != 0)
+            return null;
+
+        string path = uri.AbsolutePath.TrimEnd('/');
+        return path.Length == 0 ? null : "https://" + uri.Host + path;
     }
 
     public async Task EnsureDailySelectionAsync()
@@ -342,7 +328,6 @@ public sealed class ItchLibrary
         cache.CatalogDate = catalogDate;
         cache.FilterSignature = ItchStandSettings.Signature;
         cache.Reroll = 0;
-        cache.Version = 6;
         SaveCache();
         Core.Log?.Msg(
             $"Itch Stand catalogue contains {fresh.Count} games from " +
@@ -373,52 +358,50 @@ public sealed class ItchLibrary
             List<ItchCatalogEntry> selection = selectedEntries.Take(SelectionSize).ToList();
             await Awaitable.MainThreadAsync();
 
-            var ready = new List<SteamGameData>(selection.Count);
-            var readyUrls = new Dictionary<int, string>();
-            int screenshotCount = 0;
-            for (int slot = 0; slot < selection.Count; slot++)
+            // Recover existing IDs from their native markers, including legacy slot-based caches.
+            // Keep other marked titles available for rooms that already use them.
+            var nativeIds = new Dictionary<string, int>();
+            foreach (SteamGameData game in SteamLibrarySystem.GetKnownGames())
             {
-                ItchCatalogEntry entry = selection[slot];
-                SteamLibrarySystem.CustomGameFormData form = BuildCustomGameForm(entry);
-                SteamGameData game = null;
+                string identity = GetNativeIdentity(game);
+                if (identity == null) continue;
+                if (!nativeIds.TryGetValue(identity, out int existingId) || game.AppId > existingId)
+                    nativeIds[identity] = game.AppId;
+            }
+            foreach (var pair in cache.NativeAppIdsByIdentity)
+            {
+                if (GetNativeIdentity(SteamLibrarySystem.GetGameSync(pair.Value)) == pair.Key)
+                    nativeIds[pair.Key] = pair.Value;
+            }
 
-                if (slot < cache.NativeAppIds.Count &&
-                    SteamLibrarySystem.IsCustomAppId(cache.NativeAppIds[slot]))
-                {
-                    int appId = cache.NativeAppIds[slot];
-                    game = SteamLibrarySystem.GetGameSync(appId);
-                    if (game == null) game = await SteamLibrarySystem.GetGameAsync(appId);
-                    if (game != null) game = await SteamLibrarySystem.UpdateCustomGame(appId, form);
-                }
-
-                if (game == null)
-                {
-                    game = await SteamLibrarySystem.RegisterCustomGame(form);
-                    if (game == null) continue;
-                    if (slot < cache.NativeAppIds.Count)
-                        cache.NativeAppIds[slot] = game.AppId;
-                    else
-                        cache.NativeAppIds.Add(game.AppId);
-                }
+            var ready = new List<SteamGameData>(selection.Count);
+            var selectedIdentities = new HashSet<string>();
+            int screenshotCount = 0;
+            foreach (ItchCatalogEntry entry in selection)
+            {
+                string identity = GetGameIdentity(entry.Url);
+                if (identity == null || !selectedIdentities.Add(identity)) continue;
+                SteamGameData game = await SynchronizeNativeGameAsync(identity, BuildCustomGameForm(entry), nativeIds);
+                if (game == null) continue;
 
                 IReadOnlyList<byte[]> screenshots = ReadScreenshots(entry.ScreenshotUrls);
                 screenshotCount += screenshots.Count;
                 ApplyNativeArtwork(game, TryReadImage(entry.ImageUrl), screenshots);
                 ready.Add(game);
-                readyUrls[game.AppId] = entry.Url;
             }
 
-            SteamGameData nativeRefreshGame = await SynchronizeRefreshGameAsync();
+            SteamGameData nativeRefreshGame = await SynchronizeRefreshGameAsync(nativeIds);
 
-            cache.Version = 6;
+            lock (cacheSaveLock)
+            {
+                cache.NativeAppIdsByIdentity = nativeIds;
+                cache.Version = ItchCatalogCache.CurrentVersion;
+            }
             SaveCache();
             lock (stateLock)
             {
                 games = ready;
                 refreshGame = nativeRefreshGame;
-                urlsByAppId.Clear();
-                foreach ((int appId, string url) in readyUrls)
-                    urlsByAppId[appId] = url;
                 IsReady = ready.Count > 0;
                 Revision++;
             }
@@ -438,7 +421,7 @@ public sealed class ItchLibrary
         }
     }
 
-    private async Task<SteamGameData> SynchronizeRefreshGameAsync()
+    private async Task<SteamGameData> SynchronizeRefreshGameAsync(Dictionary<string, int> nativeIds)
     {
         SteamLibrarySystem.CustomGameFormData form = new()
         {
@@ -452,23 +435,26 @@ public sealed class ItchLibrary
             LaunchArguments = RefreshMarker
         };
 
-        SteamGameData game = null;
-        if (SteamLibrarySystem.IsCustomAppId(cache.RefreshAppId))
-        {
-            game = SteamLibrarySystem.GetGameSync(cache.RefreshAppId);
-            if (game == null) game = await SteamLibrarySystem.GetGameAsync(cache.RefreshAppId);
-            if (game != null)
-                game = await SteamLibrarySystem.UpdateCustomGame(cache.RefreshAppId, form);
-        }
-
-        if (game == null)
-        {
-            game = await SteamLibrarySystem.RegisterCustomGame(form);
-            if (game != null) cache.RefreshAppId = game.AppId;
-        }
-
+        SteamGameData game = await SynchronizeNativeGameAsync(RefreshMarker, form, nativeIds);
         if (game != null)
             ApplyNativeArtwork(game, ItchStandFactory.GetLogoBytes(), Array.Empty<byte[]>());
+        return game;
+    }
+
+    private static async Task<SteamGameData> SynchronizeNativeGameAsync(
+        string identity,
+        SteamLibrarySystem.CustomGameFormData form,
+        Dictionary<string, int> nativeIds)
+    {
+        SteamGameData game = null;
+        if (nativeIds.TryGetValue(identity, out int appId) &&
+            GetNativeIdentity(SteamLibrarySystem.GetGameSync(appId)) == identity)
+            game = await SteamLibrarySystem.UpdateCustomGame(appId, form);
+
+        if (game == null)
+            game = await SteamLibrarySystem.RegisterCustomGame(form);
+        if (game != null)
+            nativeIds[identity] = game.AppId;
         return game;
     }
 
@@ -514,8 +500,7 @@ public sealed class ItchLibrary
             SteamLibrarySystem.ApplyUserDiskArt(game);
         }
 
-        // Slot App IDs are reused on every reroll, so evict the previous game's
-        // decoded images before assigning the new game's screenshots.
+        // Replace any decoded screenshots when updating the same game's artwork.
         SteamTextureCache.EvictScreenshots(game.AppId);
         SetNative(
             game,

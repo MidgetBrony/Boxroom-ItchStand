@@ -10,7 +10,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(Boxroom_ItchStand.Core), "The Itch Stand", "1.0.2", "Rusty", null)]
+[assembly: MelonInfo(typeof(Boxroom_ItchStand.Core), "The Itch Stand", "1.0.3", "Rusty", null)]
 [assembly: MelonGame("NestedLoop", "BOXROOM")]
 [assembly: MelonAdditionalDependencies("ModsPanel")]
 
@@ -31,10 +31,11 @@ public sealed class Core : MelonMod
         CreatePlaceableData();
         RegisterPlaceableDataLive();
         ItchLibrary.Instance.LoadCache();
-        if (SteamLibrarySystem.GetConfig() != null)
+        // A configured library can still be loading saved Custom Games.
+        if (SteamLibrarySystem.GetConfig() != null && SteamLibrarySystem.GetLibraryGames().Count > 0)
             ItchLibrary.Instance.OnNativeGameLibraryReady();
         _ = ItchLibrary.Instance.EnsureDailySelectionAsync();
-        LoggerInstance.Msg("The Itch Stand 1.0.2 initialized with fast paginated itch.io discovery.");
+        LoggerInstance.Msg("The Itch Stand 1.0.3 initialized with fast paginated itch.io discovery.");
     }
 
     public override void OnDeinitializeMelon()
