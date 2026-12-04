@@ -103,7 +103,7 @@ public sealed class ItchStandController : MonoBehaviour
         }
 
         SteamGameData refreshGame = ItchLibrary.Instance.GetRefreshGame();
-        bool refreshPlaced = refreshGame != null && rows.Length > 0 &&
+        if (refreshGame != null && rows.Length > 0)
             PlaceRefreshCase(rows[0], refreshGame);
 
         IReadOnlyList<SteamGameData> games = ItchLibrary.Instance.GetKnownGames();
@@ -133,8 +133,6 @@ public sealed class ItchStandController : MonoBehaviour
             }
         }
 
-        Core.Log?.Msg(
-            $"Filled native BOXROOM shelf with {gameIndex} itch.io games and refresh case={refreshPlaced}.");
         fillRoutine = null;
     }
 

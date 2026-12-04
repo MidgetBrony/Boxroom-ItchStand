@@ -1,6 +1,7 @@
 using HarmonyLib;
 using MelonLoader;
 using SteamShelf;
+using SteamShelf.ControlHints;
 using SteamShelf.Media;
 using SteamShelf.Placeables;
 using SteamShelf.PlayerTools;
@@ -10,7 +11,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(Boxroom_ItchStand.Core), "The Itch Stand", "1.0.3", "Rusty", null)]
+[assembly: MelonInfo(typeof(Boxroom_ItchStand.Core), "The Itch Stand", "1.0.4", "Rusty", null)]
 [assembly: MelonGame("NestedLoop", "BOXROOM")]
 [assembly: MelonAdditionalDependencies("ModsPanel")]
 
@@ -35,7 +36,6 @@ public sealed class Core : MelonMod
         if (SteamLibrarySystem.GetConfig() != null && SteamLibrarySystem.GetLibraryGames().Count > 0)
             ItchLibrary.Instance.OnNativeGameLibraryReady();
         _ = ItchLibrary.Instance.EnsureDailySelectionAsync();
-        LoggerInstance.Msg("The Itch Stand 1.0.3 initialized with fast paginated itch.io discovery.");
     }
 
     public override void OnDeinitializeMelon()
@@ -106,7 +106,6 @@ public sealed class Core : MelonMod
         if (modPlaceables != null && modPlaceables.All(value => value == null || value.ID != PlaceableId))
             modPlaceables.Insert(0, Data);
 
-        Log?.Msg("Registered The Itch Stand in the live placeables catalogue.");
     }
 
     internal static PlaceableData FindTemplate()
@@ -248,6 +247,7 @@ internal static class InspectOnlyStandPatch
         return false;
     }
 }
+
 
 // BOXROOM also exposes inspect-in-place on its alternate interaction. The
 // refresh case should reroll from either binding and should never open the

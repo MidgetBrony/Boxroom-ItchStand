@@ -212,8 +212,7 @@ public sealed class ItchLibrary
             bool needsCatalogue = cache.Entries.Count < SelectionSize ||
                 !string.Equals(cache.CatalogDate, today, StringComparison.Ordinal) ||
                 !string.Equals(cache.FilterSignature, ItchStandSettings.Signature, StringComparison.Ordinal);
-            DateTimeOffset nextAttempt = DateTimeOffset.UtcNow;
-            if (needsCatalogue && IsAutomaticCatalogAttemptDue(out nextAttempt))
+            if (needsCatalogue && IsAutomaticCatalogAttemptDue())
             {
                 try
                 {
@@ -223,12 +222,6 @@ public sealed class ItchLibrary
                 {
                     Core.Log?.Warning($"itch.io catalogue refresh failed; using cached games: {exception.Message}");
                 }
-            }
-            else if (needsCatalogue)
-            {
-                Core.Log?.Msg(
-                    $"Itch Stand is using its cached catalogue; the next automatic itch.io check is after " +
-                    $"{nextAttempt.ToLocalTime():HH:mm}.");
             }
 
             selectedEntries = SelectEntries();
@@ -294,7 +287,6 @@ public sealed class ItchLibrary
         await SynchronizeNativeCustomGamesAsync(generation);
         if (shutdown || generation != selectionGeneration) return;
 
-        Core.Log?.Msg("Itch Stand fast refresh complete; richer descriptions and screenshots are loading in the background.");
         _ = EnrichSelectionInBackgroundAsync(selection, generation);
     }
 
@@ -307,8 +299,6 @@ public sealed class ItchLibrary
             await DownloadMissingDetailsAsync(selection);
             if (shutdown || generation != selectionGeneration) return;
             await SynchronizeNativeCustomGamesAsync(generation);
-            if (!shutdown && generation == selectionGeneration)
-                Core.Log?.Msg("Itch Stand background artwork enrichment complete.");
         }
         catch (Exception exception)
         {
@@ -329,20 +319,16 @@ public sealed class ItchLibrary
         cache.FilterSignature = ItchStandSettings.Signature;
         cache.Reroll = 0;
         SaveCache();
-        Core.Log?.Msg(
-            $"Itch Stand catalogue contains {fresh.Count} games from " +
-            $"{ItchStandSettings.PageCount} page(s) per filter ({cache.FilterSignature}).");
     }
 
-    private bool IsAutomaticCatalogAttemptDue(out DateTimeOffset nextAttempt)
+    private bool IsAutomaticCatalogAttemptDue()
     {
         if (!DateTimeOffset.TryParse(cache.LastCatalogAttemptUtc, out DateTimeOffset lastAttempt))
         {
-            nextAttempt = DateTimeOffset.UtcNow;
             return true;
         }
 
-        nextAttempt = lastAttempt.ToUniversalTime() + AutomaticCatalogRetryInterval;
+        var nextAttempt = lastAttempt.ToUniversalTime() + AutomaticCatalogRetryInterval;
         return DateTimeOffset.UtcNow >= nextAttempt;
     }
 
@@ -376,7 +362,6 @@ public sealed class ItchLibrary
 
             var ready = new List<SteamGameData>(selection.Count);
             var selectedIdentities = new HashSet<string>();
-            int screenshotCount = 0;
             foreach (ItchCatalogEntry entry in selection)
             {
                 string identity = GetGameIdentity(entry.Url);
@@ -385,7 +370,6 @@ public sealed class ItchLibrary
                 if (game == null) continue;
 
                 IReadOnlyList<byte[]> screenshots = ReadScreenshots(entry.ScreenshotUrls);
-                screenshotCount += screenshots.Count;
                 ApplyNativeArtwork(game, TryReadImage(entry.ImageUrl), screenshots);
                 ready.Add(game);
             }
@@ -407,9 +391,6 @@ public sealed class ItchLibrary
             }
 
             OnLibraryReady?.Invoke(ready);
-            Core.Log?.Msg(
-                $"Itch Stand synchronized {ready.Count} games with {screenshotCount} screenshots " +
-                $"plus the native refresh case (reroll {cache.Reroll}).");
         }
         catch (Exception exception)
         {
